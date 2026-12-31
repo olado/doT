@@ -96,6 +96,15 @@ function template(tmpl, c, def) {
   let sid = 0
   let str = resolveDefs(c, syn, tmpl, def || {})
   const needEncoders = {}
+  let sentinel = "__doT_"
+  while (str.indexOf(sentinel) !== -1) sentinel += "_"
+  const chunks = []
+  const stash = (code) => {
+    const key = sentinel + chunks.length + "__"
+    chunks.push(code)
+    return key
+  }
+  const restorePattern = new RegExp(sentinel + "(\\d+)__", "g")
 
   str = (
     "let out='" +
@@ -108,39 +117,44 @@ function template(tmpl, c, def) {
       : str
     )
       .replace(/'|\\/g, "\\$&")
-      .replace(syn.interpolate, (_, code) => `'+(${unescape(code)})+'`)
+      .replace(syn.interpolate, (_, code) => stash(`'+(${unescape(code)})+'`))
       .replace(syn.typeInterpolate, (_, typ, code) => {
         sid++
         const val = c.internalPrefix + sid
         const error = `throw new Error("expected ${TYPES[typ]}, got "+ (typeof ${val}))`
-        return `';const ${val}=(${unescape(code)});if(typeof ${val}!=="${
-          TYPES[typ]
-        }") ${error};out+=${val}+'`
+        return stash(
+          `';const ${val}=(${unescape(code)});if(typeof ${val}!=="${
+            TYPES[typ]
+          }") ${error};out+=${val}+'`
+        )
       })
       .replace(syn.encode, (_, enc = "", code) => {
         needEncoders[enc] = true
         code = unescape(code)
         const e = c.selfContained ? enc : enc ? "." + enc : '[""]'
-        return `'+${c.encodersPrefix}${e}(${code})+'`
+        return stash(`'+${c.encodersPrefix}${e}(${code})+'`)
       })
       .replace(syn.conditional, (_, elseCase, code) => {
         if (code) {
           code = unescape(code)
-          return elseCase ? `';}else if(${code}){out+='` : `';if(${code}){out+='`
+          return stash(elseCase ? `';}else if(${code}){out+='` : `';if(${code}){out+='`)
         }
-        return elseCase ? "';}else{out+='" : "';}out+='"
+        return stash(elseCase ? "';}else{out+='" : "';}out+='")
       })
       .replace(syn.iterate, (_, arr, vName, iName) => {
-        if (!arr) return "';} } out+='"
+        if (!arr) return stash("';} } out+='")
         sid++
         const defI = iName ? `let ${iName}=-1;` : ""
         const incI = iName ? `${iName}++;` : ""
         const val = c.internalPrefix + sid
-        return `';const ${val}=${unescape(
-          arr
-        )};if(${val}){${defI}for (const ${vName} of ${val}){${incI}out+='`
+        return stash(
+          `';const ${val}=${unescape(
+            arr
+          )};if(${val}){${defI}for (const ${vName} of ${val}){${incI}out+='`
+        )
       })
-      .replace(syn.evaluate, (_, code) => `';${unescape(code)}out+='`) +
+      .replace(syn.evaluate, (_, code) => `';${unescape(code)}out+='`)
+      .replace(restorePattern, (_, i) => chunks[Number(i)]) +
     "';return out;"
   )
     .replace(/\n/g, "\\n")
